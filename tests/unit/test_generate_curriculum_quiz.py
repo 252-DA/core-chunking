@@ -37,6 +37,8 @@ _FAKE_LLM_RESPONSE = json.dumps({
             "difficulty": "medium",
             "lo_alignment_rationale": "Directly tests L.O.3.1 about functional requirements analysis.",
             "source_chunk_ids": ["chunk-001"],
+            # Câu trích phải có nguyên văn trong đoạn nguồn (luật của worker).
+            "evidence_quote": "Use case diagram là công cụ mô hình hóa yêu cầu chức năng",
         },
         {
             "question": "Use case diagram dùng để làm gì?",
@@ -46,6 +48,8 @@ _FAKE_LLM_RESPONSE = json.dumps({
             "difficulty": "easy",
             "lo_alignment_rationale": "Tests understanding of UML use case for requirements.",
             "source_chunk_ids": ["chunk-001"],
+            # Câu trích phải có nguyên văn trong đoạn nguồn (luật của worker).
+            "evidence_quote": "Use case diagram là công cụ mô hình hóa yêu cầu chức năng",
         },
     ]
 })

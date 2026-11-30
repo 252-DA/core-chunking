@@ -22,6 +22,9 @@ class RetrieveQuizContextRequest:
     bloom_level: str | None = None
     assessment_style: str = "quiz"
     top_k: int = 5
+    # Giảng viên chọn tài liệu nguồn (ma trận đề, module theo chương): chỉ lấy
+    # đoạn của LO nằm trong các tài liệu này. None = mọi tài liệu của khóa.
+    source_document_ids: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -109,6 +112,13 @@ class RetrieveQuizContextUseCase:
             for chunk in chunks_result.unwrap()
             if (chunk.content_text or "").strip()
         ]
+        allowed_documents: set[str] | None = None
+        if request.source_document_ids is not None:
+            # psycopg trả UUID object dù port khai báo str: chuẩn hoá trước khi so.
+            allowed_documents = {str(value) for value in request.source_document_ids}
+            mapped_chunks = [
+                chunk for chunk in mapped_chunks if str(chunk.document_id) in allowed_documents
+            ]
 
         bloom = str(request.bloom_level or lo.bloom_level or "understand")
         query = (request.query or "").strip() or self._default_query(
@@ -122,6 +132,7 @@ class RetrieveQuizContextUseCase:
             query=query,
             mapped_chunks=mapped_chunks,
             top_k=request.top_k,
+            document_ids=sorted(allowed_documents) if allowed_documents else None,
         )
         selected, total_chars = self._bound_context(ordered_chunks, request.top_k)
 
@@ -157,14 +168,18 @@ class RetrieveQuizContextUseCase:
         query: str,
         mapped_chunks: list[StoredChunkMetadata],
         top_k: int,
+        document_ids: list[str] | None = None,
     ) -> tuple[list[StoredChunkMetadata], dict[str, float]]:
         if self._semantic_search is None or not mapped_chunks:
             return mapped_chunks, {}
 
+        # Có danh sách tài liệu thì tìm trong đúng các tài liệu đó: tìm trên cả
+        # khóa rồi lọc sẽ để lọt các đoạn đúng tài liệu nhưng xếp ngoài top N.
         search_result = self._semantic_search.execute(
             SearchRequest(
                 query=query,
                 course_id=course_id,
+                document_ids=document_ids or [],
                 top_k=min(100, max(top_k * 5, 20)),
             )
         )

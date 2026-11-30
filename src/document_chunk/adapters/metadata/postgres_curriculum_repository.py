@@ -314,8 +314,11 @@ class PostgresCurriculumRepository(PostgresRepositoryBase):
                           AND c.deleted_at IS NULL
                           AND d.deleted_at IS NULL
                         -- Bài giảng là nguồn chính; tài liệu tham khảo chỉ bổ
-                        -- sung khi bài giảng không đủ chunk cho LO này.
-                        ORDER BY (d.role = 'reference'), clm.confidence DESC;
+                        -- sung khi bài giảng không đủ chunk cho LO này. Đồng
+                        -- hạng (liên kết cấp tài liệu cho cùng confidence) thì
+                        -- theo thứ tự trong tài liệu để kết quả ổn định.
+                        ORDER BY (d.role = 'reference'), clm.confidence DESC,
+                                 c.document_id, c.sort_order;
                         """,
                         (lo_id,),
                     )

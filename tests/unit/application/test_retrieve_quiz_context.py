@@ -161,3 +161,64 @@ def test_unknown_learning_outcome_returns_error():
 
     assert result.is_err()
     store.list_chunks_for_lo.assert_not_called()
+
+
+def _doc_chunk(chunk_id: str, document_id: str, chunk_index: int) -> StoredChunkMetadata:
+    return StoredChunkMetadata(
+        chunk_id=chunk_id,
+        document_id=document_id,
+        chunk_index=chunk_index,
+        heading_path=("Chương 3",),
+        heading_level=1,
+        page_number=chunk_index + 1,
+        content_length=10,
+        content_text=f"Nội dung {chunk_id}",
+    )
+
+
+def test_source_document_ids_limit_chunks_and_semantic_search():
+    store = MagicMock()
+    store.get_curriculum.return_value = Ok(_curriculum())
+    store.list_chunks_for_lo.return_value = Ok(
+        [
+            _doc_chunk("a1", "doc-a", 0),
+            _doc_chunk("b1", "doc-b", 0),
+            _doc_chunk("a2", "doc-a", 1),
+        ]
+    )
+    semantic_search = MagicMock()
+    semantic_search.execute.return_value = Ok(
+        SearchResponse(query="q", results=[], total_found=0, search_time_ms=1.0)
+    )
+    use_case = RetrieveQuizContextUseCase(metadata_store=store, semantic_search=semantic_search)
+
+    result = use_case.execute(
+        RetrieveQuizContextRequest(
+            course_id="CO3115",
+            lo_code="L.O.3.1",
+            query="q",
+            top_k=5,
+            source_document_ids=("doc-a",),
+        )
+    )
+
+    assert result.is_ok()
+    assert [c.chunk_id for c in result.unwrap().chunks] == ["a1", "a2"]
+    search_request = semantic_search.execute.call_args.args[0]
+    assert search_request.document_ids == ["doc-a"]
+
+
+def test_empty_source_document_ids_yield_no_chunks():
+    store = MagicMock()
+    store.get_curriculum.return_value = Ok(_curriculum())
+    store.list_chunks_for_lo.return_value = Ok([_doc_chunk("a1", "doc-a", 0)])
+    use_case = RetrieveQuizContextUseCase(metadata_store=store)
+
+    result = use_case.execute(
+        RetrieveQuizContextRequest(
+            course_id="CO3115", lo_code="L.O.3.1", source_document_ids=()
+        )
+    )
+
+    assert result.is_ok()
+    assert result.unwrap().chunks == ()
