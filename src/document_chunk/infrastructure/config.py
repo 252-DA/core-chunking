@@ -99,6 +99,7 @@ class ParserConfig(BaseSettings):
 
     # PDF — chính sách fallback và độ đầy đủ
     pdf_page_fallback_enabled: bool = True    # chạy OCR/layout backend cho trang thiếu
+    pdf_ocr_fallback_backend: Literal["docling", "rapidocr"] = "docling"
     pdf_full_fallback_page_ratio: float = 0.5  # ≥ tỉ lệ trang cần fallback → chạy cả file
     pdf_max_fallback_ranges: int = 8           # số lần gọi layout backend tối đa
     pdf_strict_missing_text: bool = True       # còn trang chưa ai đọc → Err, không Ok

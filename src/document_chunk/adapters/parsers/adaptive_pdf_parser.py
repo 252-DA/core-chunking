@@ -37,6 +37,10 @@ from document_chunk.adapters.parsers.docling_pdf_parser import DoclingPdfParser
 from document_chunk.adapters.parsers.pdf_parser import PARSER_NAME as TEXT_BACKEND
 from document_chunk.adapters.parsers.pdf_parser import PdfParser
 from document_chunk.adapters.parsers.pdf_slides import fold_into_slide
+from document_chunk.adapters.parsers.rapidocr_pdf_parser import (
+    PARSER_NAME as RAPIDOCR_BACKEND,
+)
+from document_chunk.adapters.parsers.rapidocr_pdf_parser import RapidOcrPdfParser
 from document_chunk.domain.entities.document import (
     DocumentType,
     ParsedDocument,
@@ -113,6 +117,13 @@ class AdaptivePdfParser(IParser):
     # Fallback theo khoảng trang + ghép kết quả
     # ------------------------------------------------------------------
 
+    def _fallback_backend_name(self) -> str:
+        return (
+            RAPIDOCR_BACKEND
+            if self._config.pdf_ocr_fallback_backend == "rapidocr"
+            else DOCLING_BACKEND
+        )
+
     def _parse_pending_pages(
         self,
         path: Path,
@@ -120,11 +131,12 @@ class AdaptivePdfParser(IParser):
         report: list[dict],
         pending: list[int],
     ) -> Result[ParsedDocument, Exception]:
+        backend = self._fallback_backend_name()
         ranges = assess.contiguous_ranges(pending, self._config.pdf_max_fallback_ranges)
         logger.info(
             "adaptive_pdf_parser.page_fallback",
             file=path.name,
-            backend=DOCLING_BACKEND,
+            backend=backend,
             pages=assess.format_pages(pending),
             ranges=[list(r) for r in ranges],
         )
@@ -143,26 +155,36 @@ class AdaptivePdfParser(IParser):
                         page_range=[first, last],
                         error=str(result.error),
                     )
-                    assess.mark_failure(report, pages, DOCLING_BACKEND)
+                    assess.mark_failure(report, pages, backend)
                     continue
-                assess.mark_attempt(report, pages, DOCLING_BACKEND)
+                assess.mark_attempt(report, pages, backend)
                 replacements.update(
-                    self._sections_by_page(path, result.unwrap(), first, last)
+                    self._sections_by_page(
+                        path, result.unwrap(), first, last, backend=backend
+                    )
                 )
 
         for page in replacements:
-            assess.mark_parsed(report, [page], DOCLING_BACKEND, layout_aware=True)
+            assess.mark_parsed(
+                report, [page], backend, layout_aware=(backend == DOCLING_BACKEND)
+            )
 
         parsed.sections = self._merge_sections(parsed, replacements)
         return self._finalize(path, parsed)
 
     def _sections_by_page(
-        self, path: Path, ranged: ParsedDocument, first: int, last: int
+        self,
+        path: Path,
+        ranged: ParsedDocument,
+        first: int,
+        last: int,
+        *,
+        backend: str = DOCLING_BACKEND,
     ) -> dict[int, list[Section]]:
         """
-        Nhóm sections của một lần chạy Docling theo số trang.
+        Nhóm sections của một lần chạy backend OCR/layout theo số trang.
 
-        Docling giữ số trang tuyệt đối khi convert theo khoảng. Section không có
+        Docling/RapidOCR giữ số trang tuyệt đối khi convert theo khoảng. Section không có
         số trang được gán vào trang đầu khoảng; section rơi ra ngoài khoảng bị
         bỏ vì trang đó đã có kết quả từ text path.
         """
@@ -176,7 +198,9 @@ class AdaptivePdfParser(IParser):
             if not (first <= page <= last):
                 outside += 1
                 continue
-            buckets.setdefault(page, []).append(self._stamp_source(section, page))
+            buckets.setdefault(page, []).append(
+                self._stamp_source(section, page, backend=backend)
+            )
 
         if outside:
             logger.warning(
@@ -187,10 +211,12 @@ class AdaptivePdfParser(IParser):
             )
         return buckets
 
-    def _stamp_source(self, section: Section, page: int) -> Section:
+    def _stamp_source(
+        self, section: Section, page: int, *, backend: str = DOCLING_BACKEND
+    ) -> Section:
         """Giữ số trang và backend nguồn để đối chiếu lại với PDF."""
         source = {
-            "parser": DOCLING_BACKEND,
+            "parser": backend,
             "page": page,
             "element": section.metadata.get("docling_type"),
         }
@@ -239,10 +265,11 @@ class AdaptivePdfParser(IParser):
         reason: str,
         text_parsed: ParsedDocument | None = None,
     ) -> Result[ParsedDocument, Exception]:
+        backend = self._fallback_backend_name()
         logger.warning(
             "adaptive_pdf_parser.fallback",
             file=path.name,
-            backend=DOCLING_BACKEND,
+            backend=backend,
             reason=reason,
         )
         limit = self._config.pdf_max_pages
@@ -326,10 +353,14 @@ class AdaptivePdfParser(IParser):
     @contextmanager
     def _docling(self):
         """
-        Docling giữ vài model OCR/layout. Không để chúng nằm trong RAM khi
+        Giữ model OCR/layout trong phạm vi ngắn và giải phóng RAM trước khi
         BGE model được nạp ở stage tiếp theo của pipeline.
         """
-        parser = DoclingPdfParser(self._config)
+        parser = (
+            RapidOcrPdfParser(self._config)
+            if self._fallback_backend_name() == RAPIDOCR_BACKEND
+            else DoclingPdfParser(self._config)
+        )
         try:
             yield parser
         finally:
